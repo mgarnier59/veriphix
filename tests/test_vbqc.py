@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 import json
+from math import isclose
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from graphix import BasicStates, DepolarisingNoiseModel, NoiseModel
+from graphix import BasicStates, Circuit, DepolarisingNoiseModel, NoiseModel
 from graphix.random_objects import rand_circuit
 from graphix_qasm_parser import OpenQASMParser
+from stim import PauliString
 
 from tests.test_secrets import ALL_FLAGS
-from veriphix import FK12, BQPComp, Client, Runner, TestResult, TrapResult, VerificationProtocol
+from veriphix import FK12, BQPComp, Client, ObservableEstimation, Runner, TestResult, TrapResult, VerificationProtocol
 from veriphix.malicious_noise_model import MaliciousNoiseModel
 
 if TYPE_CHECKING:
@@ -142,3 +144,26 @@ def find_correct_value(circuit_name: str) -> Outcome:
         # return 0 else (no instance, as circuits are already filtered)
         # print(table[circuit_name])
         return round(table[circuit_name])
+
+
+def generate_hadamard_pattern() -> Pattern:
+    """Pattern of a two-qubit circuit, with two output nodes."""
+    circuit = Circuit(1)
+    circuit.h(0)
+    return circuit.transpile().pattern
+
+@pytest.mark.parametrize("flags", ALL_FLAGS)
+def test_OE(fx_rng: Generator, flags: SecretFlags) -> None:
+
+    client = Client(flags)
+    protocol = VerificationProtocol(n_comp=400, n_test=10, strategy=FK12())
+
+    pattern = generate_hadamard_pattern()
+    task = ObservableEstimation(pattern, observable=PauliString("X"), eps=1e-3)
+    runner = Runner(rng=fx_rng)
+    input_state = [BasicStates.PLUS for _ in pattern.input_nodes] # ZERO
+    outcome = client.run_protocol(task.pattern, input_state, protocol, runner, fx_rng)
+    assert protocol.decide(outcome, threshold=0)
+    oe_result = task.aggregate_computation_results(outcome)
+    print(oe_result)
+    assert isclose(oe_result, 0.) # 1.
